@@ -21,6 +21,62 @@ public class CalculatorTests
     }
 
     [Theory]
+    [InlineData("9.11E-31", "9.11E-31")]
+    [InlineData("-9.11E-31 kg", "-9.11E-31 kg")]
+    [InlineData("9.11E-31%", "9.11E-31%")]
+    [InlineData("0.00000049", "4.9E-7")]
+    [InlineData("0.00000099", "9.9E-7")]
+    [InlineData("0.000001", "0.000001")]
+    [InlineData("0", "0")]
+    public void SmallNumbersUseScientificNotationBeforeDecimalRounding(string expression, string expected)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void RelativisticMomentumPreservesAndDisplaysElectronMass()
+    {
+        var results = new Calculator().Evaluate("""
+            cc = 3E8m/s
+            masse=9.11E-31kg
+            mass=207masse
+            v=0.981cc
+
+            mass v/sqrt(1-(v^2)/cc^2)
+            """);
+
+        results.Where(r => r.Kind != LineKind.Blank)
+            .ShouldAllBe(r => r.Kind == LineKind.Result);
+        (results[1].Value!.Number / 9.11e-31).ShouldBe(1.0, 1e-12);
+        (results[2].Value!.Number / 1.88577e-28).ShouldBe(1.0, 1e-12);
+        (results[^1].Value!.Number / 2.8606185219396897e-19).ShouldBe(1.0, 1e-12);
+        results[1].Text.ShouldBe("9.11E-31 kg");
+        results[2].Text.ShouldBe("1.88577E-28 kg");
+        results[^1].Text.ShouldBe("2.860619E-19 kg·m/s");
+    }
+
+    [Theory]
+    [InlineData("limit(sqrt(x-2)-sqrt(x),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x-3)-sqrt(x),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x)-sqrt(x-2),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(-x-2)-sqrt(-x),-infinity)", 0, "0")]
+    [InlineData("limit(2sqrt(x+1)-sqrt(4x),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x)*(sqrt(x-3)-sqrt(x)),infinity)", -1.5, "-1.5")]
+    [InlineData("limit(1e-8*sqrt(x)*(sqrt(x+2)-sqrt(x)),infinity)", 1e-8, "1E-8")]
+    public void RadicalLimitsResolveCancellationBeforeNumericalSampling(
+        string expression, double expectedNumber, string expectedText)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Value!.Number.ShouldBe(expectedNumber, Math.Abs(expectedNumber) * 1e-12);
+        result.Text.ShouldBe(expectedText);
+    }
+
+    [Theory]
     [InlineData("20%(150)", "30")]
     [InlineData("20 % (150)", "30")]
     [InlineData("base = 150\n20% base", "30")]

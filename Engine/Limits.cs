@@ -359,7 +359,8 @@ public static class Limits
 
     /// <summary>
     /// Extracts the exact leading asymptotic term sign * exp(logAbs) * |x|^deg as x -> ±∞
-    /// for algebraic and radical expressions. Returns false if leading terms cancel or non-algebraic functions appear.
+    /// for algebraic and radical expressions. Rationalizes square-root differences when leading terms cancel.
+    /// Returns false for unresolved cancellation or non-algebraic functions.
     /// </summary>
     private static bool TryAsymptoticInfinity(SymExpr expr, string v, bool posInf, out int sign, out double logAbs, out double deg)
     {
@@ -464,7 +465,23 @@ public static class Limits
                 // Sum leading coefficients carefully in log-scaled coordinates
                 double maxLog = leading.Max(t => t.LogAbs);
                 double scaledSum = leading.Sum(t => t.Sign * Math.Exp(t.LogAbs - maxLog));
-                if (Math.Abs(scaledSum) < 1e-9) return false; // leading terms cancel -> let numerical solver resolve
+                if (Math.Abs(scaledSum) < 1e-9)
+                {
+                    if (add.Terms.Count == 2 && add.Terms.All(IsSquareRootTerm))
+                    {
+                        // (a + b) = (a² - b²)/(a - b); opposite root signs prevent denominator cancellation.
+                        var a = add.Terms[0];
+                        var b = add.Terms[1];
+                        var two = Symbolic.FromLong(2);
+                        var numerator = Symbolic.Add(
+                            Symbolic.Pow(a, two, Ops.AssumePositive),
+                            Symbolic.Pow(b, two, Ops.AssumePositive), -1, Ops.AssumePositive);
+                        var denominator = Symbolic.Add(a, b, -1, Ops.AssumePositive);
+                        var rationalized = Symbolic.Div(numerator, denominator, Ops.AssumePositive);
+                        return TryAsymptoticInfinity(rationalized, v, posInf, out sign, out logAbs, out deg);
+                    }
+                    return false;
+                }
                 sign = scaledSum > 0 ? 1 : -1;
                 logAbs = maxLog + Math.Log(Math.Abs(scaledSum));
                 deg = maxDeg;
@@ -474,6 +491,12 @@ public static class Limits
                 return false;
         }
     }
+
+    private static bool IsSquareRootTerm(SymExpr expr) =>
+        expr is SymExpr.Func { Name: "sqrt", Args.Count: 1 } ||
+        expr is SymExpr.Mul { Factors.Count: 2 } mul &&
+        mul.Factors[0] is SymExpr.Num &&
+        mul.Factors[1] is SymExpr.Func { Name: "sqrt", Args.Count: 1 };
 
     private static bool TryRichardsonExtrapolate(List<double> ys, out double value)
     {
