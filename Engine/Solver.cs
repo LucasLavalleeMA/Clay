@@ -858,15 +858,16 @@ public static class Solver
             if (exponent.IsZero || BigInteger.Abs(exponent.Num) > 2 || exponent.Den > 6) return false;
             double t = Symbolic.EvalNumericApprox(target);
             if (!double.IsFinite(t)) return false;
-            bool evenRoot = exponent.Den.IsEven, evenPower = exponent.Num.IsEven;
-            if ((evenRoot || evenPower) && t < 0) return true;           // no real branch
+            // Fractional powers are only evaluated for b >= 0, so they never produce negative values
+            bool fractional = exponent.Den > 1, evenPower = exponent.Num.IsEven;
+            if ((fractional || evenPower) && t < 0) return true;         // no real branch
             if (exponent.Sign < 0 && t == 0) return true;               // b^-n never reaches 0
 
             var inverse = ExactNumber.FromRational(exponent.Den, exponent.Num);
             var principal = Symbolic.Pow(target, Symbolic.FromExact(inverse), assumePositive);
             if (!Isolate(b, principal, depth + 1)) return false;
-            // b² = t also has b = -√t, unless an even root already forces b >= 0
-            if (evenPower && !evenRoot && t != 0 &&
+            // b² = t also has b = -√t
+            if (evenPower && !fractional && t != 0 &&
                 !Isolate(b, Symbolic.Negate(principal, assumePositive), depth + 1)) return false;
             return true;
         }
@@ -874,73 +875,133 @@ public static class Solver
 
     // --------------------------------------------------------- 6. Numeric fallback
 
-    /// <summary>Real roots of an inexact polynomial, solving low degrees directly and scaling the scan to the root bound.</summary>
+    /// <summary>Real roots of an inexact polynomial c[0] + c[1]x + ..., safe for huge and tiny coefficients.</summary>
     private static List<double> FindPolyRootsNumeric(double[] c)
     {
+        if (c.Any(x => !double.IsFinite(x))) return [];
         int deg = c.Length - 1;
         while (deg > 0 && c[deg] == 0) deg--;
-        // Normalizing keeps b² - 4ac and the scan's residuals in range for huge or tiny coefficients
-        double maxCoefficient = c.Take(deg + 1).Max(Math.Abs);
-        if (maxCoefficient == 0 || !double.IsFinite(maxCoefficient)) return [];
-        c = c.Take(deg + 1).Select(x => x / maxCoefficient).ToArray();
-        if (deg == 1) return [-c[0] / c[1]];
-        if (deg == 2)
+        int low = 0;
+        while (low < deg && c[low] == 0) low++;
+        var roots = new List<double>();
+        if (low > 0) roots.Add(0);
+        c = c[low..(deg + 1)];
+        deg -= low;
+        IEnumerable<double> found = deg switch
         {
-            double a = c[2], b = c[1], k = c[0];
-            double disc = b * b - 4 * a * k;
-            if (disc < 0) return disc > -1e-12 * b * b ? [-b / (2 * a)] : [];
-            if (disc == 0) return [-b / (2 * a)];
-            double q = -0.5 * (b + Math.CopySign(Math.Sqrt(disc), b));
-            var quadratic = new List<double> { q / a };
-            if (q != 0) quadratic.Add(k / q);
-            quadratic.Sort((x, y) => y.CompareTo(x));
-            return quadratic;
-        }
+            1 => [-c[0] / c[1]],
+            2 => SolveQuadraticNumeric(c[2], c[1], c[0]),
+            > 2 => ScanPolyRoots(c),
+            _ => []
+        };
+        foreach (double r in found)
+            if (double.IsFinite(r)) AddDistinctRoot(roots, r);
+        roots.Sort((a, b) => b.CompareTo(a));
+        return roots;
+    }
 
-        var roots = FindRealRootsNumeric(x => EvalPoly(c, x));
-        // Fujiwara's bound: every root satisfies |x| <= 2 max |c_(n-k) / c_n|^(1/k)
-        double bound = 2 * Enumerable.Range(1, deg).Max(k => Math.Pow(Math.Abs(c[deg - k] / c[deg]), 1.0 / k));
-        if (double.IsFinite(bound) && bound > 50)
+    /// <summary>Roots of a·x² + b·x + c with c ≠ 0, substituting x = s·y so that |a| and |c| become 1.</summary>
+    private static List<double> SolveQuadraticNumeric(double a, double b, double c)
+    {
+        double ra = Math.Sqrt(Math.Abs(a)), rc = Math.Sqrt(Math.Abs(c));
+        double s = rc / ra;
+        // y² + p·y + q = 0 with q = ±1
+        double p = Math.Sign(a) * (b / rc / ra), q = Math.Sign(a) * Math.Sign(c);
+        // When |p| dominates, the roots separate to -b/a and -c/b within double precision
+        if (!(Math.Abs(p) <= 134217728)) return [-b / a, -c / b];   // 2^27: 4/p² is below double precision
+        double disc = p * p - 4 * q;
+        if (disc < 0) return disc > -1e-12 * Math.Max(p * p, 4) ? [s * (-p / 2)] : [];
+        if (disc == 0) return [s * (-p / 2)];
+        double y = -0.5 * (p + Math.CopySign(Math.Sqrt(disc), p));
+        return [s * y, s * (q / y)];
+    }
+
+    /// <summary>Scans a log-spaced grid between the lower and upper root bounds (c[0] ≠ 0), bisecting sign changes.</summary>
+    private static List<double> ScanPolyRoots(double[] c)
+    {
+        int deg = c.Length - 1;
+        // Fujiwara's bound, |x| <= 2 max |c_(n-k) / c_n|^(1/k), and the same bound for 1/x from the reversed polynomial
+        double upper = 1 + Enumerable.Range(1, deg).Where(k => c[deg - k] != 0)
+            .Max(k => (Math.Log2(Math.Abs(c[deg - k])) - Math.Log2(Math.Abs(c[deg]))) / k);
+        double lower = -1 - Enumerable.Range(1, deg).Where(k => c[k] != 0)
+            .Max(k => (Math.Log2(Math.Abs(c[k])) - Math.Log2(Math.Abs(c[0]))) / k);
+        upper = Math.Min(upper + 0.5, 1023.9);
+        lower = Math.Max(lower - 0.5, -1074);
+        double step = Math.Max(1.0 / 64, (upper - lower) / 20000);
+
+        var roots = new List<double>();
+        foreach (int side in (ReadOnlySpan<int>)[-1, 1])
         {
-            foreach (double r in ScanScaledPolyRoots(c, bound / 50))
-                if (roots.All(x => Math.Abs(x - r) > 1e-9 * Math.Max(1, Math.Abs(r)))) roots.Add(r);
-            roots.Sort((a, b) => b.CompareTo(a));
+            double prevX = side * Math.Pow(2, lower);
+            var prev = EvalPolyScaled(c, prevX);
+            if (prev.Relative <= 1e-12) AddDistinctRoot(roots, prevX);
+            for (double g = lower + step; g < upper + step; g += step)
+            {
+                double curX = side * Math.Pow(2, Math.Min(g, upper));
+                var cur = EvalPolyScaled(c, curX);
+                if (cur.Relative <= 1e-12)
+                {
+                    AddDistinctRoot(roots, curX);
+                }
+                else if (prev.Sign * cur.Sign < 0)
+                {
+                    double lo = prevX, hi = curX;
+                    while (true)
+                    {
+                        double mid = lo + (hi - lo) / 2;
+                        if (mid == lo || mid == hi) break;
+                        int sign = EvalPolyScaled(c, mid).Sign;
+                        if (sign == 0) { lo = hi = mid; break; }
+                        if (sign == prev.Sign) lo = mid;
+                        else hi = mid;
+                    }
+                    AddDistinctRoot(roots, lo + (hi - lo) / 2);
+                }
+                prevX = curX; prev = cur;
+            }
         }
         return roots;
     }
 
-    /// <summary>Scans the [-50, 50] grid stretched by <paramref name="scale"/>, bisecting brackets in original coordinates.</summary>
-    private static List<double> ScanScaledPolyRoots(double[] c, double scale)
+    /// <summary>The sign of p(x) and |p(x)| / Σ|c_k·x^k|, with each term kept as mantissa and exponent so nothing overflows.</summary>
+    private static (int Sign, double Relative) EvalPolyScaled(double[] c, double x)
     {
-        var roots = new List<double>();
-        double prevX = -50 * scale, prevF = EvalPoly(c, prevX);
-        for (int i = 1; i <= 200; i++)
+        var mantissas = new double[c.Length];
+        var exponents = new int[c.Length];
+        int top = int.MinValue, ex = Math.ILogB(x);
+        double mx = Math.ScaleB(x, -ex), mp = 1;
+        int ep = 0;
+        for (int k = 0; k < c.Length; k++)
         {
-            double curX = (-50 + i * 0.5) * scale, curF = EvalPoly(c, curX);
-            // Residual relative to the size of the terms, so the test doesn't depend on the root's magnitude
-            double magnitude = 0, power = 1;
-            foreach (double ck in c) { magnitude += Math.Abs(ck) * power; power *= Math.Abs(curX); }
-            if (Math.Abs(curF) <= 1e-14 * magnitude)
+            if (c[k] != 0)
             {
-                roots.Add(curX);
+                int ec = Math.ILogB(c[k]);
+                double t = Math.ScaleB(c[k], -ec) * mp;
+                int adjust = Math.ILogB(t);
+                mantissas[k] = Math.ScaleB(t, -adjust);
+                exponents[k] = ec + ep + adjust;
+                top = Math.Max(top, exponents[k]);
             }
-            else if (prevF * curF < 0)
-            {
-                double lo = prevX, hi = curX, fLo = prevF;
-                for (int iter = 0; iter < 200; iter++)
-                {
-                    double mid = 0.5 * (lo + hi);
-                    if (mid <= lo || mid >= hi) break;
-                    double fMid = EvalPoly(c, mid);
-                    if (fMid == 0) { lo = hi = mid; break; }
-                    if (fLo * fMid < 0) hi = mid;
-                    else { lo = mid; fLo = fMid; }
-                }
-                roots.Add(0.5 * (lo + hi));
-            }
-            prevX = curX; prevF = curF;
+            mp *= mx;
+            int renormalize = Math.ILogB(mp);
+            mp = Math.ScaleB(mp, -renormalize);
+            ep += ex + renormalize;
         }
-        return roots;
+        double sum = 0, magnitude = 0;
+        for (int k = 0; k < c.Length; k++)
+        {
+            if (mantissas[k] == 0) continue;
+            double term = Math.ScaleB(mantissas[k], exponents[k] - top);
+            sum += term;
+            magnitude += Math.Abs(term);
+        }
+        return (Math.Sign(sum), Math.Abs(sum) / magnitude);
+    }
+
+    private static void AddDistinctRoot(List<double> roots, double r)
+    {
+        if (roots.All(x => Math.Abs(x - r) > 1e-9 * Math.Max(Math.Abs(x), Math.Abs(r))))
+            roots.Add(r);
     }
 
     private static List<double> FindRealRootsNumeric(Func<double, double> f)

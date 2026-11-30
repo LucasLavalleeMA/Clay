@@ -149,11 +149,33 @@ public class CalculatorTests
     [Theory]
     [InlineData("sqrt(2)*1e200*x^2 - sqrt(2)*1e200 = 0", "x = 1 or x = -1")]
     [InlineData("sqrt(2)*x^3 = 1e24", "x = 89089871.814034")]
+    [InlineData("sqrt(2)*1e-200*x^2 - 1e200 = 0", "x = 8.408964E+199 or x = -8.408964E+199")]
+    [InlineData("sqrt(2)*1e-200*x^3 + x^2 + x + 1 = 0", "x = -7.071068E+199")]
     public void NumericPolynomialRootsHandleExtremeCoefficients(string expression, string expected)
     {
         var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
 
         result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void NumericPolynomialRootsUseResidualsRelativeToTermSize()
+    {
+        var result = new Calculator().Evaluate("sqrt(2)*1e15*x^3 = 1").ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        var root = ((SymExpr.Solutions)result.Value!.SymValue!).Roots.ShouldHaveSingleItem();
+        Symbolic.EvalNumericApprox(root).ShouldBe(8.908987181403393e-6, 1e-18);
+    }
+
+    [Theory]
+    [InlineData("(x + 1)^(2/3) = 1", "x = 0")]
+    [InlineData("(x + 1)^(1/3) = -1", "No real solutions")]
+    public void IsolationKeepsFractionalPowerBasesNonNegative(string expression, string expected)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
         result.Text.ShouldBe(expected);
     }
 
