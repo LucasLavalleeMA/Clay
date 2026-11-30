@@ -66,6 +66,9 @@ public class CalculatorTests
     [InlineData("limit(2sqrt(x+1)-sqrt(4x),infinity)", 0, "0")]
     [InlineData("limit(sqrt(x)*(sqrt(x-3)-sqrt(x)),infinity)", -1.5, "-1.5")]
     [InlineData("limit(1e-8*sqrt(x)*(sqrt(x+2)-sqrt(x)),infinity)", 1e-8, "1E-8")]
+    [InlineData("limit(sqrt(2)*sqrt(x+1)-sqrt(2*x+1),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(3)*sqrt(x)-sqrt(3x+5),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x)*(sqrt(2)*sqrt(x+1)-sqrt(2*x+1)),infinity)", 0.35355339059327373, "0.353553")]
     public void RadicalLimitsResolveCancellationBeforeNumericalSampling(
         string expression, double expectedNumber, string expectedText)
     {

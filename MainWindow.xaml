@@ -21,7 +21,7 @@
                         <StaticResource x:Key="ContentSurfaceBrush" ResourceKey="LayerFillColorDefaultBrush" />
                     </ResourceDictionary>
                     <ResourceDictionary x:Key="HighContrast">
-                        <StaticResource x:Key="ContentSurfaceBrush" ResourceKey="SystemColorWindowColorBrush" />
+                        <SolidColorBrush x:Key="ContentSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
                     </ResourceDictionary>
                 </ResourceDictionary.ThemeDictionaries>
                 <Style x:Key="ResultText" TargetType="TextBlock">

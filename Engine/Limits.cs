@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Clay.Engine;
 
 /// <summary>
@@ -467,16 +469,18 @@ public static class Limits
                 double scaledSum = leading.Sum(t => t.Sign * Math.Exp(t.LogAbs - maxLog));
                 if (Math.Abs(scaledSum) < 1e-9)
                 {
-                    if (add.Terms.Count == 2 && add.Terms.All(IsSquareRootTerm))
+                    if (add.Terms.Count == 2 &&
+                        TrySquareRootTerm(add.Terms[0], out var aSquared) &&
+                        TrySquareRootTerm(add.Terms[1], out var bSquared))
                     {
                         // (a + b) = (a² - b²)/(a - b); opposite root signs prevent denominator cancellation.
-                        var a = add.Terms[0];
-                        var b = add.Terms[1];
-                        var two = Symbolic.FromLong(2);
-                        var numerator = Symbolic.Add(
-                            Symbolic.Pow(a, two, Ops.AssumePositive),
-                            Symbolic.Pow(b, two, Ops.AssumePositive), -1, Ops.AssumePositive);
-                        var denominator = Symbolic.Add(a, b, -1, Ops.AssumePositive);
+                        var numerator = Symbolic.Add(aSquared, bSquared, -1, Ops.AssumePositive);
+                        if (!TryAsymptoticInfinity(numerator, v, posInf, out int ns, out double nla, out double nd) ||
+                            !TryAsymptoticInfinity(aSquared, v, posInf, out _, out double ala, out double ad))
+                            return false;
+                        // A leading numerator term that is only round-off of a² can't be trusted.
+                        if (ns != 0 && Math.Abs(nd - ad) < 1e-9 && nla - ala < Math.Log(1e-9)) return false;
+                        var denominator = Symbolic.Add(add.Terms[0], add.Terms[1], -1, Ops.AssumePositive);
                         var rationalized = Symbolic.Div(numerator, denominator, Ops.AssumePositive);
                         return TryAsymptoticInfinity(rationalized, v, posInf, out sign, out logAbs, out deg);
                     }
@@ -492,11 +496,39 @@ public static class Limits
         }
     }
 
-    private static bool IsSquareRootTerm(SymExpr expr) =>
-        expr is SymExpr.Func { Name: "sqrt", Args.Count: 1 } ||
-        expr is SymExpr.Mul { Factors.Count: 2 } mul &&
-        mul.Factors[0] is SymExpr.Num &&
-        mul.Factors[1] is SymExpr.Func { Name: "sqrt", Args.Count: 1 };
+    /// <summary>Squares c·sqrt(u) as c²·u, snapping round-off such as sqrt(2)² = 2.0000000000000004 back to 2.</summary>
+    private static bool TrySquareRootTerm(SymExpr expr, out SymExpr squared)
+    {
+        squared = Symbolic.Zero;
+        ExactNumber coefficient;
+        SymExpr radicand;
+        switch (expr)
+        {
+            case SymExpr.Func { Name: "sqrt", Args.Count: 1 } root:
+                coefficient = ExactNumber.One;
+                radicand = root.Args[0];
+                break;
+            case SymExpr.Mul { Factors: [SymExpr.Num num, SymExpr.Func { Name: "sqrt", Args.Count: 1 } root] }:
+                coefficient = num.Value;
+                radicand = root.Args[0];
+                break;
+            default:
+                return false;
+        }
+
+        var square = coefficient * coefficient;
+        if (!square.IsExact)
+        {
+            double value = square.ToDouble();
+            if (!double.IsFinite(value) || value == 0) return false;
+            double rounded = double.Parse(value.ToString("G12", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            if (Math.Abs(rounded - value) <= Math.Abs(value) * 1e-12 &&
+                ExactNumber.TryParseDecimal(rounded.ToString("R", CultureInfo.InvariantCulture), out var snapped))
+                square = snapped;
+        }
+        squared = Symbolic.Mul(Symbolic.FromExact(square), radicand, Ops.AssumePositive);
+        return true;
+    }
 
     private static bool TryRichardsonExtrapolate(List<double> ys, out double value)
     {
