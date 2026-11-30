@@ -910,8 +910,9 @@ public static class Solver
         // When |p| dominates, the roots separate to -b/a and -c/b within double precision
         if (!(Math.Abs(p) <= 134217728)) return [-b / a, -c / b];   // 2^27: 4/p² is below double precision
         double disc = p * p - 4 * q;
-        if (disc < 0) return disc > -1e-12 * Math.Max(p * p, 4) ? [s * (-p / 2)] : [];
-        if (disc == 0) return [s * (-p / 2)];
+        // p carries a few roundings, so a discriminant within that error of 0 is a double root
+        if (Math.Abs(disc) <= Math.ScaleB(Math.Max(p * p, 4), -49)) return [s * (-p / 2)];
+        if (disc < 0) return [];
         double y = -0.5 * (p + Math.CopySign(Math.Sqrt(disc), p));
         return [s * y, s * (q / y)];
     }
@@ -928,18 +929,26 @@ public static class Solver
             .Max(k => (Math.Log2(Math.Abs(c[deg - k])) - Math.Log2(Math.Abs(c[deg]))) / k);
         double bound = Math.Pow(2, Math.Min(upper + 0.5, 1023.9));
 
-        var derivative = Enumerable.Range(1, deg).Select(k => k * c[k]).ToArray();
+        // Scaling by a power of 2 keeps the critical points, so shrink k·c_k only when it would overflow
+        int shift = Enumerable.Range(1, deg).Any(k => double.IsInfinity(k * c[k])) ? (int)Math.Ceiling(Math.Log2(deg)) : 0;
+        var derivative = Enumerable.Range(1, deg).Select(k =>
+        {
+            double d = k * Math.ScaleB(c[k], -shift);
+            return d == 0 && c[k] != 0 ? Math.CopySign(double.Epsilon, c[k]) : d;
+        }).ToArray();
         var points = new List<double> { -bound };
         points.AddRange(FindPolyRootsNumeric(derivative).Where(x => Math.Abs(x) < bound).OrderBy(x => x));
         points.Add(bound);
 
+        // Summing the terms rounds each step, so only a residual within that error establishes a root
+        double roundOff = 4 * (deg + 1) * Math.ScaleB(1.0, -53);
         var roots = new List<double>();
         var prev = EvalPolyScaled(c, points[0]);
         bool prevIsRoot = false;
         for (int i = 0; i < points.Count; i++)
         {
             var cur = i == 0 ? prev : EvalPolyScaled(c, points[i]);
-            bool curIsRoot = cur.Relative <= 1e-12;
+            bool curIsRoot = cur.Relative <= roundOff;
             // p can't vanish at both ends of a monotonic piece, so adjacent hits are one repeated root
             if (curIsRoot && !prevIsRoot)
             {
@@ -951,14 +960,14 @@ public static class Solver
                 double lo = points[i - 1], hi = points[i];
                 while (true)
                 {
-                    double mid = lo + (hi - lo) / 2;
-                    if (mid == lo || mid == hi) break;
+                    double mid = lo / 2 + hi / 2;   // hi - lo can overflow across the full range
+                    if (mid <= lo || mid >= hi) break;
                     int sign = EvalPolyScaled(c, mid).Sign;
                     if (sign == 0) { lo = hi = mid; break; }
                     if (sign == prev.Sign) lo = mid;
                     else hi = mid;
                 }
-                AddDistinctRoot(roots, lo + (hi - lo) / 2);
+                AddDistinctRoot(roots, lo / 2 + hi / 2);
             }
             prev = cur;
             prevIsRoot = curIsRoot;
