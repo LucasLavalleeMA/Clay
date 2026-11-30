@@ -916,49 +916,52 @@ public static class Solver
         return [s * y, s * (q / y)];
     }
 
-    /// <summary>Scans a log-spaced grid between the lower and upper root bounds (c[0] ≠ 0), bisecting sign changes.</summary>
+    /// <summary>
+    /// Brackets roots between the critical points of p (c[0] ≠ 0), where p is monotonic, so each piece holds at most one
+    /// root; a critical point where p vanishes is a repeated root.
+    /// </summary>
     private static List<double> ScanPolyRoots(double[] c)
     {
         int deg = c.Length - 1;
-        // Fujiwara's bound, |x| <= 2 max |c_(n-k) / c_n|^(1/k), and the same bound for 1/x from the reversed polynomial
+        // Fujiwara's bound: every root satisfies |x| <= 2 max |c_(n-k) / c_n|^(1/k)
         double upper = 1 + Enumerable.Range(1, deg).Where(k => c[deg - k] != 0)
             .Max(k => (Math.Log2(Math.Abs(c[deg - k])) - Math.Log2(Math.Abs(c[deg]))) / k);
-        double lower = -1 - Enumerable.Range(1, deg).Where(k => c[k] != 0)
-            .Max(k => (Math.Log2(Math.Abs(c[k])) - Math.Log2(Math.Abs(c[0]))) / k);
-        upper = Math.Min(upper + 0.5, 1023.9);
-        lower = Math.Max(lower - 0.5, -1074);
-        double step = Math.Max(1.0 / 64, (upper - lower) / 20000);
+        double bound = Math.Pow(2, Math.Min(upper + 0.5, 1023.9));
+
+        var derivative = Enumerable.Range(1, deg).Select(k => k * c[k]).ToArray();
+        var points = new List<double> { -bound };
+        points.AddRange(FindPolyRootsNumeric(derivative).Where(x => Math.Abs(x) < bound).OrderBy(x => x));
+        points.Add(bound);
 
         var roots = new List<double>();
-        foreach (int side in (ReadOnlySpan<int>)[-1, 1])
+        var prev = EvalPolyScaled(c, points[0]);
+        bool prevIsRoot = false;
+        for (int i = 0; i < points.Count; i++)
         {
-            double prevX = side * Math.Pow(2, lower);
-            var prev = EvalPolyScaled(c, prevX);
-            if (prev.Relative <= 1e-12) AddDistinctRoot(roots, prevX);
-            for (double g = lower + step; g < upper + step; g += step)
+            var cur = i == 0 ? prev : EvalPolyScaled(c, points[i]);
+            bool curIsRoot = cur.Relative <= 1e-12;
+            // p can't vanish at both ends of a monotonic piece, so adjacent hits are one repeated root
+            if (curIsRoot && !prevIsRoot)
             {
-                double curX = side * Math.Pow(2, Math.Min(g, upper));
-                var cur = EvalPolyScaled(c, curX);
-                if (cur.Relative <= 1e-12)
-                {
-                    AddDistinctRoot(roots, curX);
-                }
-                else if (prev.Sign * cur.Sign < 0)
-                {
-                    double lo = prevX, hi = curX;
-                    while (true)
-                    {
-                        double mid = lo + (hi - lo) / 2;
-                        if (mid == lo || mid == hi) break;
-                        int sign = EvalPolyScaled(c, mid).Sign;
-                        if (sign == 0) { lo = hi = mid; break; }
-                        if (sign == prev.Sign) lo = mid;
-                        else hi = mid;
-                    }
-                    AddDistinctRoot(roots, lo + (hi - lo) / 2);
-                }
-                prevX = curX; prev = cur;
+                AddDistinctRoot(roots, points[i]);
             }
+            // A monotonic piece that ends at a root holds no other; sign noise beside a repeated root isn't one
+            else if (i > 0 && !prevIsRoot && prev.Sign * cur.Sign < 0)
+            {
+                double lo = points[i - 1], hi = points[i];
+                while (true)
+                {
+                    double mid = lo + (hi - lo) / 2;
+                    if (mid == lo || mid == hi) break;
+                    int sign = EvalPolyScaled(c, mid).Sign;
+                    if (sign == 0) { lo = hi = mid; break; }
+                    if (sign == prev.Sign) lo = mid;
+                    else hi = mid;
+                }
+                AddDistinctRoot(roots, lo + (hi - lo) / 2);
+            }
+            prev = cur;
+            prevIsRoot = curIsRoot;
         }
         return roots;
     }
@@ -966,6 +969,7 @@ public static class Solver
     /// <summary>The sign of p(x) and |p(x)| / Σ|c_k·x^k|, with each term kept as mantissa and exponent so nothing overflows.</summary>
     private static (int Sign, double Relative) EvalPolyScaled(double[] c, double x)
     {
+        if (x == 0) return (Math.Sign(c[0]), c[0] == 0 ? 0 : 1);
         var mantissas = new double[c.Length];
         var exponents = new int[c.Length];
         int top = int.MinValue, ex = Math.ILogB(x);

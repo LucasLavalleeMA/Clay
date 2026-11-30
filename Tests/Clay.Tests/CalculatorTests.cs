@@ -151,6 +151,9 @@ public class CalculatorTests
     [InlineData("sqrt(2)*x^3 = 1e24", "x = 89089871.814034")]
     [InlineData("sqrt(2)*1e-200*x^2 - 1e200 = 0", "x = 8.408964E+199 or x = -8.408964E+199")]
     [InlineData("sqrt(2)*1e-200*x^3 + x^2 + x + 1 = 0", "x = -7.071068E+199")]
+    [InlineData("sqrt(2)*(x-1)^2*(x-3) = 0", "x = 3 or x = 1")]
+    [InlineData("sqrt(2)*(x-1)^2*(x+2)^2 = 0", "x = 1 or x = -2")]
+    [InlineData("sqrt(2)*(x-1)^3 = 0", "x = 1")]
     public void NumericPolynomialRootsHandleExtremeCoefficients(string expression, string expected)
     {
         var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
