@@ -122,6 +122,42 @@ public class CalculatorTests
     }
 
     [Theory]
+    [InlineData(2.0)]
+    [InlineData(2.000000000001)]
+    public void SquaringRadicalCoefficientsSnapOnlyMachineRoundOff(double radicand)
+    {
+        var term = new SymExpr.Mul([
+            new SymExpr.Num(ExactNumber.FromDouble(Math.Sqrt(radicand))),
+            new SymExpr.Func("sqrt", [new SymExpr.Var("x")])]);
+
+        Limits.TrySquareRootTerm(term, out var squared).ShouldBeTrue();
+
+        var coefficient = ((SymExpr.Mul)squared).Factors[0].ShouldBeOfType<SymExpr.Num>().Value;
+        coefficient.IsExact.ShouldBeTrue();
+        coefficient.ToDouble().ShouldBe(radicand);
+    }
+
+    [Fact]
+    public void SquaringRadicalCoefficientsRejectsSquaresThatUnderflow()
+    {
+        ExactNumber.TryParseDecimal("1E-200", out var tiny).ShouldBeTrue();
+        var term = new SymExpr.Mul([new SymExpr.Num(tiny), new SymExpr.Func("sqrt", [new SymExpr.Var("x")])]);
+
+        Limits.TrySquareRootTerm(term, out _).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("sqrt(2)*1e200*x^2 - sqrt(2)*1e200 = 0", "x = 1 or x = -1")]
+    [InlineData("sqrt(2)*x^3 = 1e24", "x = 89089871.814034")]
+    public void NumericPolynomialRootsHandleExtremeCoefficients(string expression, string expected)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("20%(150)", "30")]
     [InlineData("20 % (150)", "30")]
     [InlineData("base = 150\n20% base", "30")]

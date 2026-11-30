@@ -879,6 +879,10 @@ public static class Solver
     {
         int deg = c.Length - 1;
         while (deg > 0 && c[deg] == 0) deg--;
+        // Normalizing keeps b² - 4ac and the scan's residuals in range for huge or tiny coefficients
+        double maxCoefficient = c.Take(deg + 1).Max(Math.Abs);
+        if (maxCoefficient == 0 || !double.IsFinite(maxCoefficient)) return [];
+        c = c.Take(deg + 1).Select(x => x / maxCoefficient).ToArray();
         if (deg == 1) return [-c[0] / c[1]];
         if (deg == 2)
         {
@@ -894,17 +898,47 @@ public static class Solver
         }
 
         var roots = FindRealRootsNumeric(x => EvalPoly(c, x));
-        // Cauchy's bound: every root satisfies |x| <= 1 + max |c_k / c_n|
-        double bound = 1 + Enumerable.Range(0, deg).Max(i => Math.Abs(c[i] / c[deg]));
+        // Fujiwara's bound: every root satisfies |x| <= 2 max |c_(n-k) / c_n|^(1/k)
+        double bound = 2 * Enumerable.Range(1, deg).Max(k => Math.Pow(Math.Abs(c[deg - k] / c[deg]), 1.0 / k));
         if (double.IsFinite(bound) && bound > 50)
         {
-            double scale = bound / 50;
-            foreach (double y in FindRealRootsNumeric(y => EvalPoly(c, y * scale)))
-            {
-                double r = y * scale;
+            foreach (double r in ScanScaledPolyRoots(c, bound / 50))
                 if (roots.All(x => Math.Abs(x - r) > 1e-9 * Math.Max(1, Math.Abs(r)))) roots.Add(r);
-            }
             roots.Sort((a, b) => b.CompareTo(a));
+        }
+        return roots;
+    }
+
+    /// <summary>Scans the [-50, 50] grid stretched by <paramref name="scale"/>, bisecting brackets in original coordinates.</summary>
+    private static List<double> ScanScaledPolyRoots(double[] c, double scale)
+    {
+        var roots = new List<double>();
+        double prevX = -50 * scale, prevF = EvalPoly(c, prevX);
+        for (int i = 1; i <= 200; i++)
+        {
+            double curX = (-50 + i * 0.5) * scale, curF = EvalPoly(c, curX);
+            // Residual relative to the size of the terms, so the test doesn't depend on the root's magnitude
+            double magnitude = 0, power = 1;
+            foreach (double ck in c) { magnitude += Math.Abs(ck) * power; power *= Math.Abs(curX); }
+            if (Math.Abs(curF) <= 1e-14 * magnitude)
+            {
+                roots.Add(curX);
+            }
+            else if (prevF * curF < 0)
+            {
+                double lo = prevX, hi = curX, fLo = prevF;
+                for (int iter = 0; iter < 200; iter++)
+                {
+                    double mid = 0.5 * (lo + hi);
+                    if (mid <= lo || mid >= hi) break;
+                    double fMid = EvalPoly(c, mid);
+                    if (fMid == 0) { lo = hi = mid; break; }
+                    if (fLo * fMid < 0) hi = mid;
+                    else { lo = mid; fLo = fMid; }
+                }
+                roots.Add(0.5 * (lo + hi));
+            }
+            prevX = curX; prevF = curF;
         }
         return roots;
     }

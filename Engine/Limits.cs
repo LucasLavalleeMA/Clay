@@ -478,8 +478,8 @@ public static class Limits
                         if (!TryAsymptoticInfinity(numerator, v, posInf, out int ns, out double nla, out double nd) ||
                             !TryAsymptoticInfinity(aSquared, v, posInf, out _, out double ala, out double ad))
                             return false;
-                        // A leading numerator term that is only round-off of a² can't be trusted.
-                        if (ns != 0 && Math.Abs(nd - ad) < 1e-9 && nla - ala < Math.Log(1e-9)) return false;
+                        // A leading numerator term within a few ulps of a² is round-off and can't be trusted.
+                        if (ns != 0 && Math.Abs(nd - ad) < 1e-9 && nla - ala < Math.Log(1e-14)) return false;
                         var denominator = Symbolic.Add(add.Terms[0], add.Terms[1], -1, Ops.AssumePositive);
                         var rationalized = Symbolic.Div(numerator, denominator, Ops.AssumePositive);
                         return TryAsymptoticInfinity(rationalized, v, posInf, out sign, out logAbs, out deg);
@@ -497,7 +497,7 @@ public static class Limits
     }
 
     /// <summary>Squares c·sqrt(u) as c²·u, snapping round-off such as sqrt(2)² = 2.0000000000000004 back to 2.</summary>
-    private static bool TrySquareRootTerm(SymExpr expr, out SymExpr squared)
+    internal static bool TrySquareRootTerm(SymExpr expr, out SymExpr squared)
     {
         squared = Symbolic.Zero;
         ExactNumber coefficient;
@@ -517,12 +517,13 @@ public static class Limits
         }
 
         var square = coefficient * coefficient;
+        double value = square.ToDouble();
+        // The asymptotic comparison works in doubles, so an unrepresentable square would turn into 0 or ∞
+        if (!double.IsFinite(value) || value == 0) return false;
         if (!square.IsExact)
         {
-            double value = square.ToDouble();
-            if (!double.IsFinite(value) || value == 0) return false;
-            double rounded = double.Parse(value.ToString("G12", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
-            if (Math.Abs(rounded - value) <= Math.Abs(value) * 1e-12 &&
+            double rounded = double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            if (Math.Abs(rounded - value) <= Math.Abs(value) * 4 * Math.ScaleB(1.0, -52) &&
                 ExactNumber.TryParseDecimal(rounded.ToString("R", CultureInfo.InvariantCulture), out var snapped))
                 square = snapped;
         }
