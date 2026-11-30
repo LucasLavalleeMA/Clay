@@ -59,6 +59,48 @@ public class CalculatorTests
     }
 
     [Theory]
+    [InlineData("1", "263E-12", "2.76E-9", "2.63E-10", "2.76E-9", "v = 0.99545 or v = -0.99545")]
+    [InlineData("1", "263 ps", "2.76 ns", "263 ps", "2.76 ns", "v = 0.99545 or v = -0.99545")]
+    [InlineData("3E8", "263E-12", "2.76E-9", "2.63E-10", "2.76E-9", "v = 298634870.564079 or v = -298634870.564079")]
+    [InlineData("3E8", "263 ps", "2.76 ns", "263 ps", "2.76 ns", "v = 298634870.564079 or v = -298634870.564079")]
+    public void TimeDilationShowsTinyInputsAndSolvesVelocity(
+        string cc, string t0, string t, string t0Text, string tText, string solution)
+    {
+        var results = new Calculator().Evaluate($"""
+            cc = {cc}
+            mass = 1.99E-27kg
+            t0 = {t0}
+            t = {t}
+            ything = t/t0
+            1/sqrt(1-v^2/cc^2) = t/t0
+            """);
+
+        results.ShouldAllBe(r => r.Kind == LineKind.Result);
+        results.Skip(1).Select(r => r.Text).ShouldBe(
+            ["1.99E-27 kg", t0Text, tText, "10.494297", solution]);
+    }
+
+    [Fact]
+    public void IsolationSolvesReciprocalsExactly()
+    {
+        var result = new Calculator().Evaluate("1/x = 4").ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe("x = 1/4");
+    }
+
+    [Theory]
+    [InlineData("sqrt(x - 5) = -2")]
+    [InlineData("1/sqrt(1-v^2) = 0.5")]
+    public void IsolationReportsEquationsWithoutRealRoots(string expression)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Error);
+        result.Text.ShouldBe("No real solutions");
+    }
+
+    [Theory]
     [InlineData("limit(sqrt(x-2)-sqrt(x),infinity)", 0, "0")]
     [InlineData("limit(sqrt(x-3)-sqrt(x),infinity)", 0, "0")]
     [InlineData("limit(sqrt(x)-sqrt(x-2),infinity)", 0, "0")]

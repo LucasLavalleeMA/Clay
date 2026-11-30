@@ -37,7 +37,11 @@ public static class Solver
         if (TrySolveTrig(diff, v, assumePositive, out var trigSol))
             return trigSol;
 
-        // 5. Generic numeric real root fallback
+        // 5. Undo invertible steps around a single occurrence: 1/sqrt(1 - v^2/c^2) = r
+        if (TrySolveByIsolation(lhs, rhs, v, assumePositive, out var isolated))
+            return isolated;
+
+        // 6. Generic numeric real root fallback
         var numRoots = FindRealRootsNumeric(x => EvalAt(diff, v, x));
         if (numRoots.Count > 0)
             return new SymExpr.Solutions(v, numRoots.Select(r => (SymExpr)new SymExpr.Num(ExactNumber.FromDouble(r))).ToList());
@@ -108,7 +112,7 @@ public static class Solver
         var dblCoeffs = new double[deg + 1];
         for (int k = 0; k <= deg; k++)
             dblCoeffs[k] = poly.Coeff(v, k).TryGetConstant(out var c) ? c.ToDouble() : 0;
-        var roots = FindRealRootsNumeric(x => EvalPoly(dblCoeffs, x));
+        var roots = FindPolyRootsNumeric(dblCoeffs);
         if (roots.Count == 0) throw new EvalException("No real solutions");
         return BuildSolutions(v, roots.Select(r => (SymExpr)new SymExpr.Num(ExactNumber.FromDouble(r))).ToList(), assumePositive);
     }
@@ -781,6 +785,129 @@ public static class Solver
             : Value.Complex(new ComplexInterval(c.Real, c.Imaginary));
 
     // --------------------------------------------------------- helpers
+
+    // --------------------------------------------------------- 5. Isolation
+
+    /// <summary>
+    /// Peels constant terms, constant factors and powers off the side holding the unknown until a polynomial
+    /// remains, so roots aren't limited to the numeric scan range.
+    /// </summary>
+    private static bool TrySolveByIsolation(SymExpr lhs, SymExpr rhs, string v, bool assumePositive, out SymExpr solution)
+    {
+        solution = Symbolic.Zero;
+        lhs = Symbolic.Simplify(lhs, assumePositive);
+        rhs = Symbolic.Simplify(rhs, assumePositive);
+        bool lhsHasV = CollectVars(lhs).Contains(v), rhsHasV = CollectVars(rhs).Contains(v);
+        if (lhsHasV == rhsHasV) return false;
+        if (rhsHasV) (lhs, rhs) = (rhs, lhs);
+
+        var roots = new List<SymExpr>();
+        if (!Isolate(lhs, rhs, 0)) return false;
+        if (roots.Count == 0) throw new EvalException("No real solutions");
+        // Like the numeric fallback this replaces, irrational roots show as decimals
+        solution = BuildSolutions(v, roots.Select(r =>
+            Symbolic.Simplify(r, assumePositive) is SymExpr.Num n ? n : Symbolic.FromExact(ExactNumber.FromDouble(Symbolic.EvalNumericApprox(r)))).ToList(),
+            assumePositive);
+        return true;
+
+        bool Isolate(SymExpr side, SymExpr target, int depth)
+        {
+            if (depth > 12) return false;
+            var diff = Symbolic.Add(side, target, -1, assumePositive);
+            if (Symbolic.TryToPoly(diff, out var poly) && poly.Variables().All(n => n == v) && poly.Degree(v) > 0)
+            {
+                try
+                {
+                    if (SolvePolynomial(poly, v, assumePositive) is SymExpr.Solutions sols) roots.AddRange(sols.Roots);
+                }
+                catch (EvalException) { }   // a branch without real roots
+                return true;
+            }
+
+            switch (side)
+            {
+                case SymExpr.Add add:
+                {
+                    var withV = add.Terms.Where(t => CollectVars(t).Contains(v)).ToList();
+                    if (withV.Count != 1) return false;
+                    var rest = add.Terms.Where(t => !ReferenceEquals(t, withV[0])).ToList();
+                    var constant = rest.Count == 0 ? Symbolic.Zero : Symbolic.Simplify(new SymExpr.Add(rest), assumePositive);
+                    return Isolate(withV[0], Symbolic.Add(target, constant, -1, assumePositive), depth + 1);
+                }
+                case SymExpr.Mul mul:
+                {
+                    var withV = mul.Factors.Where(f => CollectVars(f).Contains(v)).ToList();
+                    if (withV.Count != 1) return false;
+                    var rest = mul.Factors.Where(f => !ReferenceEquals(f, withV[0])).ToList();
+                    var constant = rest.Count == 0 ? Symbolic.One : Symbolic.Simplify(new SymExpr.Mul(rest), assumePositive);
+                    if (Symbolic.EvalNumericApprox(constant) == 0) return false;
+                    return Isolate(withV[0], Symbolic.Div(target, constant, assumePositive), depth + 1);
+                }
+                case SymExpr.Func { Name: "sqrt", Args.Count: 1 } root:
+                    return InvertPower(root.Args[0], ExactNumber.FromRational(1, 2), target, depth);
+                case SymExpr.Pow { Exp: SymExpr.Num exp } pow when exp.Value.IsExact && !CollectVars(pow.Exp).Contains(v):
+                    return InvertPower(pow.Base, exp.Value, target, depth);
+                default:
+                    return false;
+            }
+        }
+
+        // b^(p/q) = target for p = ±1 or ±2 and q <= 6
+        bool InvertPower(SymExpr b, ExactNumber exponent, SymExpr target, int depth)
+        {
+            if (exponent.IsZero || BigInteger.Abs(exponent.Num) > 2 || exponent.Den > 6) return false;
+            double t = Symbolic.EvalNumericApprox(target);
+            if (!double.IsFinite(t)) return false;
+            bool evenRoot = exponent.Den.IsEven, evenPower = exponent.Num.IsEven;
+            if ((evenRoot || evenPower) && t < 0) return true;           // no real branch
+            if (exponent.Sign < 0 && t == 0) return true;               // b^-n never reaches 0
+
+            var inverse = ExactNumber.FromRational(exponent.Den, exponent.Num);
+            var principal = Symbolic.Pow(target, Symbolic.FromExact(inverse), assumePositive);
+            if (!Isolate(b, principal, depth + 1)) return false;
+            // b² = t also has b = -√t, unless an even root already forces b >= 0
+            if (evenPower && !evenRoot && t != 0 &&
+                !Isolate(b, Symbolic.Negate(principal, assumePositive), depth + 1)) return false;
+            return true;
+        }
+    }
+
+    // --------------------------------------------------------- 6. Numeric fallback
+
+    /// <summary>Real roots of an inexact polynomial, solving low degrees directly and scaling the scan to the root bound.</summary>
+    private static List<double> FindPolyRootsNumeric(double[] c)
+    {
+        int deg = c.Length - 1;
+        while (deg > 0 && c[deg] == 0) deg--;
+        if (deg == 1) return [-c[0] / c[1]];
+        if (deg == 2)
+        {
+            double a = c[2], b = c[1], k = c[0];
+            double disc = b * b - 4 * a * k;
+            if (disc < 0) return disc > -1e-12 * b * b ? [-b / (2 * a)] : [];
+            if (disc == 0) return [-b / (2 * a)];
+            double q = -0.5 * (b + Math.CopySign(Math.Sqrt(disc), b));
+            var quadratic = new List<double> { q / a };
+            if (q != 0) quadratic.Add(k / q);
+            quadratic.Sort((x, y) => y.CompareTo(x));
+            return quadratic;
+        }
+
+        var roots = FindRealRootsNumeric(x => EvalPoly(c, x));
+        // Cauchy's bound: every root satisfies |x| <= 1 + max |c_k / c_n|
+        double bound = 1 + Enumerable.Range(0, deg).Max(i => Math.Abs(c[i] / c[deg]));
+        if (double.IsFinite(bound) && bound > 50)
+        {
+            double scale = bound / 50;
+            foreach (double y in FindRealRootsNumeric(y => EvalPoly(c, y * scale)))
+            {
+                double r = y * scale;
+                if (roots.All(x => Math.Abs(x - r) > 1e-9 * Math.Max(1, Math.Abs(r)))) roots.Add(r);
+            }
+            roots.Sort((a, b) => b.CompareTo(a));
+        }
+        return roots;
+    }
 
     private static List<double> FindRealRootsNumeric(Func<double, double> f)
     {

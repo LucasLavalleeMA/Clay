@@ -140,7 +140,7 @@ public static class UnitTable
     [ThreadStatic] private static bool _physics;
 
     /// <summary>
-    /// The largest power a unit term can have (m²⁰). Unit factors run from 1e-6 to 1e15, so this keeps
+    /// The largest power a unit term can have (m²⁰). Unit factors run from 1e-12 to 1e15, so this keeps
     /// any single powered unit within about 1e±300.
     /// </summary>
     public const int MaxPower = 20;
@@ -452,7 +452,9 @@ public static class UnitTable
         Def(Dim.Length, "dm", 0.1, "dm", "decimeter", "decimeters", "decimetre", "decimetres");
         Def(Dim.Length, "cm", 0.01, "cm", "centimeter", "centimeters", "centimetre", "centimetres");
         Def(Dim.Length, "mm", 0.001, "mm", "millimeter", "millimeters", "millimetre", "millimetres");
-        Def(Dim.Length, "µm", 1e-6, "µm", "um", "micrometer", "micrometers");
+        Def(Dim.Length, "µm", 1e-6, "µm", "μm", "um", "micrometer", "micrometers", "micrometre", "micrometres");
+        Def(Dim.Length, "nm", 1e-9, "nm", "nanometer", "nanometers", "nanometre", "nanometres");
+        Def(Dim.Length, "pm", 1e-12, "pm", "picometer", "picometers", "picometre", "picometres");
         Def(Dim.Length, "mi", 1609.344, "mi", "mile", "miles");
         Def(Dim.Length, "yd", 0.9144, "yd", "yard", "yards");
         Def(Dim.Length, "ft", 0.3048, "ft", "foot", "feet");
@@ -463,6 +465,8 @@ public static class UnitTable
         Def(Dim.Mass, "g", 0.001, "g", "gram", "grams");
         Def(Dim.Mass, "kg", 1, "kg", "kilogram", "kilograms", "kilo", "kilos");
         Def(Dim.Mass, "mg", 1e-6, "mg", "milligram", "milligrams");
+        Def(Dim.Mass, "µg", 1e-9, "µg", "μg", "mcg", "microgram", "micrograms");
+        Def(Dim.Mass, "ng", 1e-12, "ng", "nanogram", "nanograms");
         Def(Dim.Mass, "lb", 0.45359237, "lb", "lbs", "pound", "pounds");
         Def(Dim.Mass, "oz", 0.028349523125, "oz", "ounce", "ounces");
         Def(Dim.Mass, "t", 1000, "tonne", "tonnes");
@@ -470,6 +474,7 @@ public static class UnitTable
         // Volume (base: cubic meter)
         Def(Dim.Volume, "l", 0.001, "l", "liter", "liters", "litre", "litres");
         Def(Dim.Volume, "ml", 1e-6, "ml", "milliliter", "milliliters", "millilitre", "millilitres");
+        Def(Dim.Volume, "µl", 1e-9, "µl", "μl", "µL", "μL", "microliter", "microliters", "microlitre", "microlitres");
         Def(Dim.Volume, "gal", 0.003785411784, "gal", "gallon", "gallons");
         Def(Dim.Volume, "qt", 0.000946352946, "qt", "quart", "quarts");
         Def(Dim.Volume, "pt", 0.000473176473, "pt", "pint", "pints");
@@ -479,6 +484,9 @@ public static class UnitTable
         Def(Dim.Volume, "tsp", 0.00000492892159375, "tsp", "teaspoon", "teaspoons");
 
         // Time (base: second)
+        Def(Dim.Time, "ps", 1e-12, "ps", "picosecond", "picoseconds");
+        Def(Dim.Time, "ns", 1e-9, "ns", "nanosecond", "nanoseconds");
+        Def(Dim.Time, "µs", 1e-6, "µs", "μs", "microsecond", "microseconds");
         Def(Dim.Time, "ms", 0.001, "ms", "millisecond", "milliseconds");
         Def(Dim.Time, "s", 1, "s", "sec", "secs", "second", "seconds");
         Def(Dim.Time, "min", 60, "min", "mins", "minute", "minutes");
@@ -542,6 +550,8 @@ public static class UnitTable
         Def(Dim.Power, "W", 1, "W", "watt", "watts");
         Def(Dim.Power, "kW", 1000, "kW");
         Def(Dim.Power, "MW", 1e6, "MW");
+        Def(Dim.Power, "mW", 1e-3, "mW", "milliwatt", "milliwatts");
+        Def(Dim.Power, "µW", 1e-6, "µW", "μW", "microwatt", "microwatts");
         Def(Dim.Power, "hp", 745.699872, "hp", "horsepower");
         Derive("Wh", [T("W"), T("h")], "Wh");
         Derive("kWh", [T("kW"), T("h")], "kWh");
@@ -586,11 +596,15 @@ public static class UnitTable
         Phys(Dim.Frequency, "GHz", 1e9, "gigahertz");
         Phys(Dim.Current, "A", 1, "amp", "amps", "ampere", "amperes");
         Phys(Dim.Current, "mA", 1e-3, "milliamp", "milliamps");
+        Phys(Dim.Current, "µA", 1e-6, "μA", "microamp", "microamps");
+        Phys(Dim.Current, "nA", 1e-9, "nanoamp", "nanoamps");
         Phys(Dim.Voltage, "V", 1, "volt", "volts");
         Phys(Dim.Voltage, "mV", 1e-3, "millivolt", "millivolts");
+        Phys(Dim.Voltage, "µV", 1e-6, "μV", "microvolt", "microvolts");
         Phys(Dim.Voltage, "kV", 1e3, "kilovolt", "kilovolts");
         Phys(Dim.Resistance, "Ω", 1, "ohm", "ohms");
         Phys(Dim.Resistance, "kΩ", 1e3, "kohm", "kohms");
+        Phys(Dim.Resistance, "MΩ", 1e6, "megohm", "megohms");
 
         Alias("W", T("J"), T("s", -1));
         Alias("J", T("W"), T("s"));
