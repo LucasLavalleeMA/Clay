@@ -254,8 +254,24 @@ public class CompoundUnitTests
     [InlineData("5 kN", "5 kN")]
     [InlineData("0.5 as a %", "50%")]
     [InlineData("5 k/s", "5,000 Hz")]
+    [InlineData("2 µA in nA", "2,000 nA")]
+    [InlineData("5 µV in mV", "0.005 mV")]
+    [InlineData("1 MΩ in kΩ", "1,000 kΩ")]
     public void PhysicsUnitsWhenEnabled(string expression, string expected) =>
         AssertResult(Eval(expression, physics: true), expected);
+
+    [Theory]
+    [InlineData("2 µs + 500 ns", "2.5 µs")]
+    [InlineData("2 μs in ns", "2,000 ns")]
+    [InlineData("5 nanoseconds in ps", "5,000 ps")]
+    [InlineData("500 nm in µm", "0.5 µm")]
+    [InlineData("5 pm in nm", "0.005 nm")]
+    [InlineData("1 mcg in ng", "1,000 ng")]
+    [InlineData("10 µl in ml", "0.01 ml")]
+    [InlineData("1 µW in mW", "0.001 mW")]
+    [InlineData("5 mw", "5 MW")]
+    public void SmallMetricPrefixes(string expression, string expected) =>
+        AssertResult(Eval(expression), expected);
 
     [Fact]
     public void PoweredResultsDoNotUnderflow()

@@ -21,6 +21,171 @@ public class CalculatorTests
     }
 
     [Theory]
+    [InlineData("9.11E-31", "9.11E-31")]
+    [InlineData("-9.11E-31 kg", "-9.11E-31 kg")]
+    [InlineData("9.11E-31%", "9.11E-31%")]
+    [InlineData("0.00000049", "4.9E-7")]
+    [InlineData("0.00000099", "9.9E-7")]
+    [InlineData("0.000001", "0.000001")]
+    [InlineData("0", "0")]
+    public void SmallNumbersUseScientificNotationBeforeDecimalRounding(string expression, string expected)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void RelativisticMomentumPreservesAndDisplaysElectronMass()
+    {
+        var results = new Calculator().Evaluate("""
+            cc = 3E8m/s
+            masse=9.11E-31kg
+            mass=207masse
+            v=0.981cc
+
+            mass v/sqrt(1-(v^2)/cc^2)
+            """);
+
+        results.Where(r => r.Kind != LineKind.Blank)
+            .ShouldAllBe(r => r.Kind == LineKind.Result);
+        (results[1].Value!.Number / 9.11e-31).ShouldBe(1.0, 1e-12);
+        (results[2].Value!.Number / 1.88577e-28).ShouldBe(1.0, 1e-12);
+        (results[^1].Value!.Number / 2.8606185219396897e-19).ShouldBe(1.0, 1e-12);
+        results[1].Text.ShouldBe("9.11E-31 kg");
+        results[2].Text.ShouldBe("1.88577E-28 kg");
+        results[^1].Text.ShouldBe("2.860619E-19 kg·m/s");
+    }
+
+    [Theory]
+    [InlineData("1", "263E-12", "2.76E-9", "2.63E-10", "2.76E-9", "v = 0.99545 or v = -0.99545")]
+    [InlineData("1", "263 ps", "2.76 ns", "263 ps", "2.76 ns", "v = 0.99545 or v = -0.99545")]
+    [InlineData("3E8", "263E-12", "2.76E-9", "2.63E-10", "2.76E-9", "v = 298634870.564079 or v = -298634870.564079")]
+    [InlineData("3E8", "263 ps", "2.76 ns", "263 ps", "2.76 ns", "v = 298634870.564079 or v = -298634870.564079")]
+    public void TimeDilationShowsTinyInputsAndSolvesVelocity(
+        string cc, string t0, string t, string t0Text, string tText, string solution)
+    {
+        var results = new Calculator().Evaluate($"""
+            cc = {cc}
+            mass = 1.99E-27kg
+            t0 = {t0}
+            t = {t}
+            ything = t/t0
+            1/sqrt(1-v^2/cc^2) = t/t0
+            """);
+
+        results.ShouldAllBe(r => r.Kind == LineKind.Result);
+        results.Skip(1).Select(r => r.Text).ShouldBe(
+            ["1.99E-27 kg", t0Text, tText, "10.494297", solution]);
+    }
+
+    [Fact]
+    public void IsolationSolvesReciprocalsExactly()
+    {
+        var result = new Calculator().Evaluate("1/x = 4").ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe("x = 1/4");
+    }
+
+    [Theory]
+    [InlineData("sqrt(x - 5) = -2")]
+    [InlineData("1/sqrt(1-v^2) = 0.5")]
+    public void IsolationReportsEquationsWithoutRealRoots(string expression)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Error);
+        result.Text.ShouldBe("No real solutions");
+    }
+
+    [Theory]
+    [InlineData("limit(sqrt(x-2)-sqrt(x),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x-3)-sqrt(x),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x)-sqrt(x-2),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(-x-2)-sqrt(-x),-infinity)", 0, "0")]
+    [InlineData("limit(2sqrt(x+1)-sqrt(4x),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x)*(sqrt(x-3)-sqrt(x)),infinity)", -1.5, "-1.5")]
+    [InlineData("limit(1e-8*sqrt(x)*(sqrt(x+2)-sqrt(x)),infinity)", 1e-8, "1E-8")]
+    [InlineData("limit(sqrt(2)*sqrt(x+1)-sqrt(2*x+1),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(3)*sqrt(x)-sqrt(3x+5),infinity)", 0, "0")]
+    [InlineData("limit(sqrt(x)*(sqrt(2)*sqrt(x+1)-sqrt(2*x+1)),infinity)", 0.35355339059327373, "0.353553")]
+    public void RadicalLimitsResolveCancellationBeforeNumericalSampling(
+        string expression, double expectedNumber, string expectedText)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Value!.Number.ShouldBe(expectedNumber, Math.Abs(expectedNumber) * 1e-12);
+        result.Text.ShouldBe(expectedText);
+    }
+
+    [Theory]
+    [InlineData(2.0)]
+    [InlineData(2.000000000001)]
+    public void SquaringRadicalCoefficientsSnapOnlyMachineRoundOff(double radicand)
+    {
+        var term = new SymExpr.Mul([
+            new SymExpr.Num(ExactNumber.FromDouble(Math.Sqrt(radicand))),
+            new SymExpr.Func("sqrt", [new SymExpr.Var("x")])]);
+
+        Limits.TrySquareRootTerm(term, out var squared).ShouldBeTrue();
+
+        var coefficient = ((SymExpr.Mul)squared).Factors[0].ShouldBeOfType<SymExpr.Num>().Value;
+        coefficient.IsExact.ShouldBeTrue();
+        coefficient.ToDouble().ShouldBe(radicand);
+    }
+
+    [Fact]
+    public void SquaringRadicalCoefficientsRejectsSquaresThatUnderflow()
+    {
+        ExactNumber.TryParseDecimal("1E-200", out var tiny).ShouldBeTrue();
+        var term = new SymExpr.Mul([new SymExpr.Num(tiny), new SymExpr.Func("sqrt", [new SymExpr.Var("x")])]);
+
+        Limits.TrySquareRootTerm(term, out _).ShouldBeFalse();
+    }
+
+    [Theory]
+    [InlineData("sqrt(2)*1e200*x^2 - sqrt(2)*1e200 = 0", "x = 1 or x = -1")]
+    [InlineData("sqrt(2)*x^3 = 1e24", "x = 89089871.814034")]
+    [InlineData("sqrt(2)*1e-200*x^2 - 1e200 = 0", "x = 8.408964E+199 or x = -8.408964E+199")]
+    [InlineData("sqrt(2)*1e-200*x^3 + x^2 + x + 1 = 0", "x = -7.071068E+199")]
+    [InlineData("sqrt(2)*(x-1)^2*(x-3) = 0", "x = 3 or x = 1")]
+    [InlineData("sqrt(2)*(x-1)^2*(x+2)^2 = 0", "x = 1 or x = -2")]
+    [InlineData("sqrt(2)*(x-1)^3 = 0", "x = 1")]
+    [InlineData("sqrt(2)*((x-1)^2-4e-12)*(x-3) = 0", "x = 3 or x = 1.000002 or x = 0.999998")]
+    [InlineData("sqrt(2)*1e308*x^3 - 1e308*x + 1 = 0", "x = 0.840896 or x = 1E-308 or x = -0.840896")]
+    [InlineData("sqrt(2)*1e-308*x^3 + x^2 + 1e308*x + 1 = 0", "x = -1E-308")]
+    public void NumericPolynomialRootsHandleExtremeCoefficients(string expression, string expected)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        result.Text.ShouldBe(expected);
+    }
+
+    [Fact]
+    public void NumericPolynomialRootsUseResidualsRelativeToTermSize()
+    {
+        var result = new Calculator().Evaluate("sqrt(2)*1e15*x^3 = 1").ShouldHaveSingleItem();
+
+        result.Kind.ShouldBe(LineKind.Result);
+        var root = ((SymExpr.Solutions)result.Value!.SymValue!).Roots.ShouldHaveSingleItem();
+        Symbolic.EvalNumericApprox(root).ShouldBe(8.908987181403393e-6, 1e-18);
+    }
+
+    [Theory]
+    [InlineData("(x + 1)^(2/3) = 1", "x = 0")]
+    [InlineData("(x + 1)^(1/3) = -1", "No real solutions")]
+    public void IsolationKeepsFractionalPowerBasesNonNegative(string expression, string expected)
+    {
+        var result = new Calculator().Evaluate(expression).ShouldHaveSingleItem();
+
+        result.Text.ShouldBe(expected);
+    }
+
+    [Theory]
     [InlineData("20%(150)", "30")]
     [InlineData("20 % (150)", "30")]
     [InlineData("base = 150\n20% base", "30")]

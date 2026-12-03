@@ -37,7 +37,11 @@ public static class Solver
         if (TrySolveTrig(diff, v, assumePositive, out var trigSol))
             return trigSol;
 
-        // 5. Generic numeric real root fallback
+        // 5. Undo invertible steps around a single occurrence: 1/sqrt(1 - v^2/c^2) = r
+        if (TrySolveByIsolation(lhs, rhs, v, assumePositive, out var isolated))
+            return isolated;
+
+        // 6. Generic numeric real root fallback
         var numRoots = FindRealRootsNumeric(x => EvalAt(diff, v, x));
         if (numRoots.Count > 0)
             return new SymExpr.Solutions(v, numRoots.Select(r => (SymExpr)new SymExpr.Num(ExactNumber.FromDouble(r))).ToList());
@@ -108,7 +112,7 @@ public static class Solver
         var dblCoeffs = new double[deg + 1];
         for (int k = 0; k <= deg; k++)
             dblCoeffs[k] = poly.Coeff(v, k).TryGetConstant(out var c) ? c.ToDouble() : 0;
-        var roots = FindRealRootsNumeric(x => EvalPoly(dblCoeffs, x));
+        var roots = FindPolyRootsNumeric(dblCoeffs);
         if (roots.Count == 0) throw new EvalException("No real solutions");
         return BuildSolutions(v, roots.Select(r => (SymExpr)new SymExpr.Num(ExactNumber.FromDouble(r))).ToList(), assumePositive);
     }
@@ -781,6 +785,237 @@ public static class Solver
             : Value.Complex(new ComplexInterval(c.Real, c.Imaginary));
 
     // --------------------------------------------------------- helpers
+
+    // --------------------------------------------------------- 5. Isolation
+
+    /// <summary>
+    /// Peels constant terms, constant factors and powers off the side holding the unknown until a polynomial
+    /// remains, so roots aren't limited to the numeric scan range.
+    /// </summary>
+    private static bool TrySolveByIsolation(SymExpr lhs, SymExpr rhs, string v, bool assumePositive, out SymExpr solution)
+    {
+        solution = Symbolic.Zero;
+        lhs = Symbolic.Simplify(lhs, assumePositive);
+        rhs = Symbolic.Simplify(rhs, assumePositive);
+        bool lhsHasV = CollectVars(lhs).Contains(v), rhsHasV = CollectVars(rhs).Contains(v);
+        if (lhsHasV == rhsHasV) return false;
+        if (rhsHasV) (lhs, rhs) = (rhs, lhs);
+
+        var roots = new List<SymExpr>();
+        if (!Isolate(lhs, rhs, 0)) return false;
+        if (roots.Count == 0) throw new EvalException("No real solutions");
+        // Like the numeric fallback this replaces, irrational roots show as decimals
+        solution = BuildSolutions(v, roots.Select(r =>
+            Symbolic.Simplify(r, assumePositive) is SymExpr.Num n ? n : Symbolic.FromExact(ExactNumber.FromDouble(Symbolic.EvalNumericApprox(r)))).ToList(),
+            assumePositive);
+        return true;
+
+        bool Isolate(SymExpr side, SymExpr target, int depth)
+        {
+            if (depth > 12) return false;
+            var diff = Symbolic.Add(side, target, -1, assumePositive);
+            if (Symbolic.TryToPoly(diff, out var poly) && poly.Variables().All(n => n == v) && poly.Degree(v) > 0)
+            {
+                try
+                {
+                    if (SolvePolynomial(poly, v, assumePositive) is SymExpr.Solutions sols) roots.AddRange(sols.Roots);
+                }
+                catch (EvalException) { }   // a branch without real roots
+                return true;
+            }
+
+            switch (side)
+            {
+                case SymExpr.Add add:
+                {
+                    var withV = add.Terms.Where(t => CollectVars(t).Contains(v)).ToList();
+                    if (withV.Count != 1) return false;
+                    var rest = add.Terms.Where(t => !ReferenceEquals(t, withV[0])).ToList();
+                    var constant = rest.Count == 0 ? Symbolic.Zero : Symbolic.Simplify(new SymExpr.Add(rest), assumePositive);
+                    return Isolate(withV[0], Symbolic.Add(target, constant, -1, assumePositive), depth + 1);
+                }
+                case SymExpr.Mul mul:
+                {
+                    var withV = mul.Factors.Where(f => CollectVars(f).Contains(v)).ToList();
+                    if (withV.Count != 1) return false;
+                    var rest = mul.Factors.Where(f => !ReferenceEquals(f, withV[0])).ToList();
+                    var constant = rest.Count == 0 ? Symbolic.One : Symbolic.Simplify(new SymExpr.Mul(rest), assumePositive);
+                    if (Symbolic.EvalNumericApprox(constant) == 0) return false;
+                    return Isolate(withV[0], Symbolic.Div(target, constant, assumePositive), depth + 1);
+                }
+                case SymExpr.Func { Name: "sqrt", Args.Count: 1 } root:
+                    return InvertPower(root.Args[0], ExactNumber.FromRational(1, 2), target, depth);
+                case SymExpr.Pow { Exp: SymExpr.Num exp } pow when exp.Value.IsExact && !CollectVars(pow.Exp).Contains(v):
+                    return InvertPower(pow.Base, exp.Value, target, depth);
+                default:
+                    return false;
+            }
+        }
+
+        // b^(p/q) = target for p = ±1 or ±2 and q <= 6
+        bool InvertPower(SymExpr b, ExactNumber exponent, SymExpr target, int depth)
+        {
+            if (exponent.IsZero || BigInteger.Abs(exponent.Num) > 2 || exponent.Den > 6) return false;
+            double t = Symbolic.EvalNumericApprox(target);
+            if (!double.IsFinite(t)) return false;
+            // Fractional powers are only evaluated for b >= 0, so they never produce negative values
+            bool fractional = exponent.Den > 1, evenPower = exponent.Num.IsEven;
+            if ((fractional || evenPower) && t < 0) return true;         // no real branch
+            if (exponent.Sign < 0 && t == 0) return true;               // b^-n never reaches 0
+
+            var inverse = ExactNumber.FromRational(exponent.Den, exponent.Num);
+            var principal = Symbolic.Pow(target, Symbolic.FromExact(inverse), assumePositive);
+            if (!Isolate(b, principal, depth + 1)) return false;
+            // b² = t also has b = -√t
+            if (evenPower && !fractional && t != 0 &&
+                !Isolate(b, Symbolic.Negate(principal, assumePositive), depth + 1)) return false;
+            return true;
+        }
+    }
+
+    // --------------------------------------------------------- 6. Numeric fallback
+
+    /// <summary>Real roots of an inexact polynomial c[0] + c[1]x + ..., safe for huge and tiny coefficients.</summary>
+    private static List<double> FindPolyRootsNumeric(double[] c)
+    {
+        if (c.Any(x => !double.IsFinite(x))) return [];
+        int deg = c.Length - 1;
+        while (deg > 0 && c[deg] == 0) deg--;
+        int low = 0;
+        while (low < deg && c[low] == 0) low++;
+        var roots = new List<double>();
+        if (low > 0) roots.Add(0);
+        c = c[low..(deg + 1)];
+        deg -= low;
+        IEnumerable<double> found = deg switch
+        {
+            1 => [-c[0] / c[1]],
+            2 => SolveQuadraticNumeric(c[2], c[1], c[0]),
+            > 2 => ScanPolyRoots(c),
+            _ => []
+        };
+        foreach (double r in found)
+            if (double.IsFinite(r)) AddDistinctRoot(roots, r);
+        roots.Sort((a, b) => b.CompareTo(a));
+        return roots;
+    }
+
+    /// <summary>Roots of a·x² + b·x + c with c ≠ 0, substituting x = s·y so that |a| and |c| become 1.</summary>
+    private static List<double> SolveQuadraticNumeric(double a, double b, double c)
+    {
+        double ra = Math.Sqrt(Math.Abs(a)), rc = Math.Sqrt(Math.Abs(c));
+        double s = rc / ra;
+        // y² + p·y + q = 0 with q = ±1
+        double p = Math.Sign(a) * (b / rc / ra), q = Math.Sign(a) * Math.Sign(c);
+        // When |p| dominates, the roots separate to -b/a and -c/b within double precision
+        if (!(Math.Abs(p) <= 134217728)) return [-b / a, -c / b];   // 2^27: 4/p² is below double precision
+        double disc = p * p - 4 * q;
+        // p carries a few roundings, so a discriminant within that error of 0 is a double root
+        if (Math.Abs(disc) <= Math.ScaleB(Math.Max(p * p, 4), -49)) return [s * (-p / 2)];
+        if (disc < 0) return [];
+        double y = -0.5 * (p + Math.CopySign(Math.Sqrt(disc), p));
+        return [s * y, s * (q / y)];
+    }
+
+    /// <summary>
+    /// Brackets roots between the critical points of p (c[0] ≠ 0), where p is monotonic, so each piece holds at most one
+    /// root; a critical point where p vanishes is a repeated root.
+    /// </summary>
+    private static List<double> ScanPolyRoots(double[] c)
+    {
+        int deg = c.Length - 1;
+        // Fujiwara's bound: every root satisfies |x| <= 2 max |c_(n-k) / c_n|^(1/k)
+        double upper = 1 + Enumerable.Range(1, deg).Where(k => c[deg - k] != 0)
+            .Max(k => (Math.Log2(Math.Abs(c[deg - k])) - Math.Log2(Math.Abs(c[deg]))) / k);
+        double bound = Math.Pow(2, Math.Min(upper + 0.5, 1023.9));
+
+        // Scaling by a power of 2 keeps the critical points, so shrink k·c_k only when it would overflow
+        int shift = Enumerable.Range(1, deg).Any(k => double.IsInfinity(k * c[k])) ? (int)Math.Ceiling(Math.Log2(deg)) : 0;
+        var derivative = Enumerable.Range(1, deg).Select(k =>
+        {
+            double d = k * Math.ScaleB(c[k], -shift);
+            return d == 0 && c[k] != 0 ? Math.CopySign(double.Epsilon, c[k]) : d;
+        }).ToArray();
+        var points = new List<double> { -bound };
+        points.AddRange(FindPolyRootsNumeric(derivative).Where(x => Math.Abs(x) < bound).OrderBy(x => x));
+        points.Add(bound);
+
+        // Summing the terms rounds each step, so only a residual within that error establishes a root
+        double roundOff = 4 * (deg + 1) * Math.ScaleB(1.0, -53);
+        var roots = new List<double>();
+        var prev = EvalPolyScaled(c, points[0]);
+        bool prevIsRoot = false;
+        for (int i = 0; i < points.Count; i++)
+        {
+            var cur = i == 0 ? prev : EvalPolyScaled(c, points[i]);
+            bool curIsRoot = cur.Relative <= roundOff;
+            // p can't vanish at both ends of a monotonic piece, so adjacent hits are one repeated root
+            if (curIsRoot && !prevIsRoot)
+            {
+                AddDistinctRoot(roots, points[i]);
+            }
+            // A monotonic piece that ends at a root holds no other; sign noise beside a repeated root isn't one
+            else if (i > 0 && !prevIsRoot && prev.Sign * cur.Sign < 0)
+            {
+                double lo = points[i - 1], hi = points[i];
+                while (true)
+                {
+                    double mid = lo / 2 + hi / 2;   // hi - lo can overflow across the full range
+                    if (mid <= lo || mid >= hi) break;
+                    int sign = EvalPolyScaled(c, mid).Sign;
+                    if (sign == 0) { lo = hi = mid; break; }
+                    if (sign == prev.Sign) lo = mid;
+                    else hi = mid;
+                }
+                AddDistinctRoot(roots, lo / 2 + hi / 2);
+            }
+            prev = cur;
+            prevIsRoot = curIsRoot;
+        }
+        return roots;
+    }
+
+    /// <summary>The sign of p(x) and |p(x)| / Σ|c_k·x^k|, with each term kept as mantissa and exponent so nothing overflows.</summary>
+    private static (int Sign, double Relative) EvalPolyScaled(double[] c, double x)
+    {
+        if (x == 0) return (Math.Sign(c[0]), c[0] == 0 ? 0 : 1);
+        var mantissas = new double[c.Length];
+        var exponents = new int[c.Length];
+        int top = int.MinValue, ex = Math.ILogB(x);
+        double mx = Math.ScaleB(x, -ex), mp = 1;
+        int ep = 0;
+        for (int k = 0; k < c.Length; k++)
+        {
+            if (c[k] != 0)
+            {
+                int ec = Math.ILogB(c[k]);
+                double t = Math.ScaleB(c[k], -ec) * mp;
+                int adjust = Math.ILogB(t);
+                mantissas[k] = Math.ScaleB(t, -adjust);
+                exponents[k] = ec + ep + adjust;
+                top = Math.Max(top, exponents[k]);
+            }
+            mp *= mx;
+            int renormalize = Math.ILogB(mp);
+            mp = Math.ScaleB(mp, -renormalize);
+            ep += ex + renormalize;
+        }
+        double sum = 0, magnitude = 0;
+        for (int k = 0; k < c.Length; k++)
+        {
+            if (mantissas[k] == 0) continue;
+            double term = Math.ScaleB(mantissas[k], exponents[k] - top);
+            sum += term;
+            magnitude += Math.Abs(term);
+        }
+        return (Math.Sign(sum), Math.Abs(sum) / magnitude);
+    }
+
+    private static void AddDistinctRoot(List<double> roots, double r)
+    {
+        if (roots.All(x => Math.Abs(x - r) > 1e-9 * Math.Max(Math.Abs(x), Math.Abs(r))))
+            roots.Add(r);
+    }
 
     private static List<double> FindRealRootsNumeric(Func<double, double> f)
     {

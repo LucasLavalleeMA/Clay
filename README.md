@@ -18,6 +18,10 @@ See the [changelog](CHANGELOG.md) for the current version and release history.
 - Lines that start with `+`, `*`, `/`, or `^` continue from the previous result (`+5` is `prev + 5`); a leading `-` is a negative number
 - Plain-text open, save, save as, and autosave support
 
+Numbers smaller than `1e-6` in magnitude or at least `1e15` use scientific notation, so tiny quantities such as `9.11E-31 kg` remain visible instead of rounding to zero. Zero stays `0`, and currency amounts retain their fixed decimal places.
+
+Small metric units include `nm`, `pm`, `µm`, `ps`, `ns`, `µs`, `µg` (`mcg`), `ng`, `µl`, `mW`, and `µW`, plus `µA`, `nA`, `µV`, and `MΩ` with physics units on. Write micro as `µ` or `μ`; `um` also works for micrometers.
+
 Example:
 
 ```text

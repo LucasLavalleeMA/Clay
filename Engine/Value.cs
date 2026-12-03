@@ -674,11 +674,11 @@ public static class Formatter
         if (double.IsInfinity(x)) return x > 0 ? "∞" : "-∞";
         if (x == 0) return "0";
 
-        double r = Math.Round(x, Math.Min(decimals, 15), MidpointRounding.AwayFromZero);
-        if (r == 0) return "0";
-
         double abs = Math.Abs(x);
         if (abs >= 1e15 || abs < 1e-6) return x.ToString("0.######E+0", Inv);
+
+        double r = Math.Round(x, Math.Min(decimals, 15), MidpointRounding.AwayFromZero);
+        if (r == 0) return "0";
 
         return r.ToString(Pattern(decimals, group, fixedDecimals: false), Inv);
     }

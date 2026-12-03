@@ -11,13 +11,27 @@
 
     <Grid x:Name="LayoutRoot">
         <Grid.Resources>
-            <Style x:Key="ResultText" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
-            </Style>
-            <Style x:Key="ErrorText" TargetType="TextBlock">
-                <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
-                <Setter Property="Opacity" Value="0.85" />
-            </Style>
+            <ResourceDictionary>
+                <!-- The editor caret inverts the pixels beneath it, and Mica reads as transparent black, so the light caret needs an opaque surface -->
+                <ResourceDictionary.ThemeDictionaries>
+                    <ResourceDictionary x:Key="Light">
+                        <SolidColorBrush x:Key="ContentSurfaceBrush" Color="#F9F9F9" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="Dark">
+                        <StaticResource x:Key="ContentSurfaceBrush" ResourceKey="LayerFillColorDefaultBrush" />
+                    </ResourceDictionary>
+                    <ResourceDictionary x:Key="HighContrast">
+                        <SolidColorBrush x:Key="ContentSurfaceBrush" Color="{ThemeResource SystemColorWindowColor}" />
+                    </ResourceDictionary>
+                </ResourceDictionary.ThemeDictionaries>
+                <Style x:Key="ResultText" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource AccentTextFillColorPrimaryBrush}" />
+                </Style>
+                <Style x:Key="ErrorText" TargetType="TextBlock">
+                    <Setter Property="Foreground" Value="{ThemeResource SystemFillColorCriticalBrush}" />
+                    <Setter Property="Opacity" Value="0.85" />
+                </Style>
+            </ResourceDictionary>
         </Grid.Resources>
 
         <Grid.RowDefinitions>
@@ -110,7 +124,7 @@
         </CommandBar>
 
         <!-- Editor | results -->
-        <Grid x:Name="ContentSurface" Grid.Row="2" Background="{ThemeResource LayerFillColorDefaultBrush}">
+        <Grid x:Name="ContentSurface" Grid.Row="2" Background="{ThemeResource ContentSurfaceBrush}">
             <Grid.ColumnDefinitions>
                 <ColumnDefinition x:Name="EditorColumn" Width="3*" MinWidth="180" />
                 <ColumnDefinition Width="Auto" />

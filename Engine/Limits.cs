@@ -1,3 +1,5 @@
+using System.Globalization;
+
 namespace Clay.Engine;
 
 /// <summary>
@@ -359,7 +361,8 @@ public static class Limits
 
     /// <summary>
     /// Extracts the exact leading asymptotic term sign * exp(logAbs) * |x|^deg as x -> ±∞
-    /// for algebraic and radical expressions. Returns false if leading terms cancel or non-algebraic functions appear.
+    /// for algebraic and radical expressions. Rationalizes square-root differences when leading terms cancel.
+    /// Returns false for unresolved cancellation or non-algebraic functions.
     /// </summary>
     private static bool TryAsymptoticInfinity(SymExpr expr, string v, bool posInf, out int sign, out double logAbs, out double deg)
     {
@@ -464,7 +467,25 @@ public static class Limits
                 // Sum leading coefficients carefully in log-scaled coordinates
                 double maxLog = leading.Max(t => t.LogAbs);
                 double scaledSum = leading.Sum(t => t.Sign * Math.Exp(t.LogAbs - maxLog));
-                if (Math.Abs(scaledSum) < 1e-9) return false; // leading terms cancel -> let numerical solver resolve
+                if (Math.Abs(scaledSum) < 1e-9)
+                {
+                    if (add.Terms.Count == 2 &&
+                        TrySquareRootTerm(add.Terms[0], out var aSquared) &&
+                        TrySquareRootTerm(add.Terms[1], out var bSquared))
+                    {
+                        // (a + b) = (a² - b²)/(a - b); opposite root signs prevent denominator cancellation.
+                        var numerator = Symbolic.Add(aSquared, bSquared, -1, Ops.AssumePositive);
+                        if (!TryAsymptoticInfinity(numerator, v, posInf, out int ns, out double nla, out double nd) ||
+                            !TryAsymptoticInfinity(aSquared, v, posInf, out _, out double ala, out double ad))
+                            return false;
+                        // A leading numerator term within a few ulps of a² is round-off and can't be trusted.
+                        if (ns != 0 && Math.Abs(nd - ad) < 1e-9 && nla - ala < Math.Log(1e-14)) return false;
+                        var denominator = Symbolic.Add(add.Terms[0], add.Terms[1], -1, Ops.AssumePositive);
+                        var rationalized = Symbolic.Div(numerator, denominator, Ops.AssumePositive);
+                        return TryAsymptoticInfinity(rationalized, v, posInf, out sign, out logAbs, out deg);
+                    }
+                    return false;
+                }
                 sign = scaledSum > 0 ? 1 : -1;
                 logAbs = maxLog + Math.Log(Math.Abs(scaledSum));
                 deg = maxDeg;
@@ -473,6 +494,41 @@ public static class Limits
             default:
                 return false;
         }
+    }
+
+    /// <summary>Squares c·sqrt(u) as c²·u, snapping round-off such as sqrt(2)² = 2.0000000000000004 back to 2.</summary>
+    internal static bool TrySquareRootTerm(SymExpr expr, out SymExpr squared)
+    {
+        squared = Symbolic.Zero;
+        ExactNumber coefficient;
+        SymExpr radicand;
+        switch (expr)
+        {
+            case SymExpr.Func { Name: "sqrt", Args.Count: 1 } root:
+                coefficient = ExactNumber.One;
+                radicand = root.Args[0];
+                break;
+            case SymExpr.Mul { Factors: [SymExpr.Num num, SymExpr.Func { Name: "sqrt", Args.Count: 1 } root] }:
+                coefficient = num.Value;
+                radicand = root.Args[0];
+                break;
+            default:
+                return false;
+        }
+
+        var square = coefficient * coefficient;
+        double value = square.ToDouble();
+        // The asymptotic comparison works in doubles, so an unrepresentable square would turn into 0 or ∞
+        if (!double.IsFinite(value) || value == 0) return false;
+        if (!square.IsExact)
+        {
+            double rounded = double.Parse(value.ToString("G15", CultureInfo.InvariantCulture), CultureInfo.InvariantCulture);
+            if (Math.Abs(rounded - value) <= Math.Abs(value) * 4 * Math.ScaleB(1.0, -52) &&
+                ExactNumber.TryParseDecimal(rounded.ToString("R", CultureInfo.InvariantCulture), out var snapped))
+                square = snapped;
+        }
+        squared = Symbolic.Mul(Symbolic.FromExact(square), radicand, Ops.AssumePositive);
+        return true;
     }
 
     private static bool TryRichardsonExtrapolate(List<double> ys, out double value)
